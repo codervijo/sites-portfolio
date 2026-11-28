@@ -54,6 +54,7 @@ ENV DISABLE_AUTOUPDATER=1
 """
 CLAUDE_IN_CONTAINER = "/opt/lamill-code/claude"
 CONTEXT_CAP = 20_000
+RESUME_FAIL_WINDOW_S = 10.0
 
 Runner = Callable[..., subprocess.CompletedProcess]
 Emit = Callable[[str, str], None]
@@ -81,9 +82,31 @@ def transcript_dir(site_dir: Path, claude_home: Path) -> Path:
     return claude_home / "projects" / re.sub(r"[^A-Za-z0-9]", "-", str(site_dir))
 
 
+def _is_interactive(transcript: Path) -> bool:
+    """`--continue` resumes only interactive sessions (`"entrypoint": "cli"`);
+    `claude -p` runs (lamill's own port/fixer/delegate calls) are
+    `"sdk-cli"` and invisible to it. A transcript without an entrypoint
+    field is assumed interactive (the fallback in `run_code` covers it)."""
+    try:
+        with transcript.open(errors="replace") as fh:
+            for i, line in enumerate(fh):
+                if i > 200:
+                    break
+                try:
+                    ep = json.loads(line).get("entrypoint")
+                except (ValueError, AttributeError):
+                    continue
+                if ep:
+                    return ep == "cli"
+    except OSError:
+        return False
+    return True
+
+
 def has_prior_session(site_dir: Path, claude_home: Path) -> bool:
+    """True when the site has a transcript `claude --continue` can resume."""
     d = transcript_dir(site_dir, claude_home)
-    return d.is_dir() and any(d.glob("*.jsonl"))
+    return d.is_dir() and any(_is_interactive(f) for f in d.glob("*.jsonl"))
 
 
 def _default_runner(args: list[str], **kw) -> subprocess.CompletedProcess:
@@ -380,8 +403,11 @@ def build_context_pack(domain: str, site_dir: Path, *, data_root: Path | None = 
 
 
 def run_args(domain: str, site_dir: Path, *, home: Path, claude_home: Path,
-             claude_json: Path, claude_bin: Path, gitconfig: Path | None) -> list[str]:
-    """`docker run` argv for the per-site container (same paths as the host)."""
+             claude_json: Path, claude_bin: Path, gitconfig: Path | None,
+             ssh_dir: Path | None = None, ssh_auth_sock: str | None = None) -> list[str]:
+    """`docker run` argv for the per-site container (same paths as the host).
+    `~/.ssh` (read-only) and the SSH agent socket let the session `git push`
+    the way a host session does (operator, 2026-11-26)."""
     args = ["run", "-d", "--name", container_name(domain), "--network=host",
             "--tmpfs", f"{home}:rw,exec,mode=1777",
             "-v", f"{site_dir}:{site_dir}",
@@ -390,15 +416,30 @@ def run_args(domain: str, site_dir: Path, *, home: Path, claude_home: Path,
             "-v", f"{claude_bin}:{CLAUDE_IN_CONTAINER}:ro"]
     if gitconfig is not None and gitconfig.is_file():
         args += ["-v", f"{gitconfig}:{home}/.gitconfig:ro"]
+    if ssh_dir is not None and ssh_dir.is_dir():
+        args += ["-v", f"{ssh_dir}:{home}/.ssh:ro"]
+    if ssh_auth_sock and Path(ssh_auth_sock).exists():
+        args += ["-v", f"{ssh_auth_sock}:{ssh_auth_sock}",
+                 "-e", f"SSH_AUTH_SOCK={ssh_auth_sock}"]
     args += ["-e", f"HOME={home}", "-w", str(site_dir), IMAGE, "sleep", "infinity"]
     return args
+
+
+def user_home_cmd(uid: int, gid: int, home: Path) -> str:
+    """Root shell snippet: give the host uid a passwd entry whose home is the
+    host's home. ssh resolves `~/.ssh` from passwd, not `$HOME` — in the image
+    uid 1000 is `node` with `/home/node`, so the mounted keys were invisible."""
+    return (f"getent group {gid} >/dev/null || groupadd -g {gid} lamill; "
+            f"u=$(getent passwd {uid} | cut -d: -f1); "
+            f'if [ -n "$u" ]; then usermod -d {home} "$u"; '
+            f"else useradd -u {uid} -g {gid} -d {home} -M -N -s /bin/bash lamill; fi")
 
 
 def exec_args(domain: str, site_dir: Path, *, home: Path, uid: int, gid: int,
               resume: bool, context: str) -> list[str]:
     """`docker exec -it … claude` argv. Normal permission prompts (ADR-0031)."""
     env = ["-e", f"HOME={home}", "-e", "DISABLE_AUTOUPDATER=1"]
-    for k in ("TERM", "COLORTERM", "LANG"):
+    for k in ("TERM", "COLORTERM", "LANG", "SSH_AUTH_SOCK"):
         if os.environ.get(k):
             env += ["-e", f"{k}={os.environ[k]}"]
     cmd = ["exec", "-it", "--user", f"{uid}:{gid}", *env, "-w", str(site_dir),
@@ -634,7 +675,8 @@ def _print_emit(mark: str, text: str) -> None:
 def run_code(domain: str, *, emit: Emit = _print_emit, run: Runner = _default_runner,
              docker: list[str] | None = None, sites_root: Path | None = None,
              home: Path | None = None, isatty: bool | None = None,
-             which: Callable[[str], str | None] = shutil.which) -> int:
+             which: Callable[[str], str | None] = shutil.which,
+             clock: Callable[[], float] = time.monotonic) -> int:
     """The whole session. Returns claude's exit code; raises CodeRefused."""
     docker = docker or ["docker"]
     home = home or Path.home()
@@ -662,11 +704,17 @@ def run_code(domain: str, *, emit: Emit = _print_emit, run: Runner = _default_ru
     run(docker + ["rm", "-f", name])
     r = run(docker + run_args(domain, pf.site_dir, home=home, claude_home=claude_home,
                               claude_json=claude_json, claude_bin=pf.claude_bin,
-                              gitconfig=home / ".gitconfig"))
+                              gitconfig=home / ".gitconfig", ssh_dir=home / ".ssh",
+                              ssh_auth_sock=os.environ.get("SSH_AUTH_SOCK")))
     if r.returncode != 0:
         raise CodeRefused(f"✗ Container start failed: {(r.stderr or '').strip()}")
     try:
         emit("✓", f"container {name}")
+        u = run(docker + ["exec", name, "sh", "-c",
+                          user_home_cmd(os.getuid(), os.getgid(), home)])
+        if u.returncode != 0:
+            emit("↷", "couldn't map your user's home in the container — git over "
+                      f"SSH may fail there: {(u.stderr or u.stdout or '').strip()[-200:]}")
         started = time.time()
         emit("✓", "resuming this site's last session (/clear starts fresh)" if pf.resume
              else "no earlier session for this site — starting fresh")
@@ -674,13 +722,20 @@ def run_code(domain: str, *, emit: Emit = _print_emit, run: Runner = _default_ru
         # no-op handler (unlike SIG_IGN) resets to default in the child on exec.
         prev = signal.signal(signal.SIGINT, lambda *_: None)
         try:
-            session = run(docker + exec_args(domain, pf.site_dir, home=home,
-                                             uid=os.getuid(), gid=os.getgid(),
-                                             resume=pf.resume, context=context),
-                          capture_output=False)
+            def _session(resume: bool) -> int:
+                return run(docker + exec_args(domain, pf.site_dir, home=home,
+                                              uid=os.getuid(), gid=os.getgid(),
+                                              resume=resume, context=context),
+                           capture_output=False).returncode
+            t0 = clock()
+            code = _session(pf.resume)
+            # `--continue` that finds nothing to resume exits 1 at once ("No
+            # conversation found to continue") — start fresh instead of failing.
+            if pf.resume and code != 0 and clock() - t0 < RESUME_FAIL_WINDOW_S:
+                emit("↷", "nothing resumable after all — starting a fresh session")
+                code = _session(False)
         finally:
             signal.signal(signal.SIGINT, prev)
-        code = session.returncode
     finally:
         run(docker + ["rm", "-f", name])
     emit("✓" if code == 0 else "✗", f"session ended (claude exit {code}); container removed")

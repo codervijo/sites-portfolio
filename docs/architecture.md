@@ -2134,6 +2134,8 @@ transcript in one `-work` folder. `project code` instead:
 | `$HOME/.claude`, `$HOME/.claude.json` | the host's, read-write (auth, settings, transcripts) |
 | `$HOME/.gitconfig` | the host's, read-only (when present) |
 | `/opt/lamill-code/claude` | the host's resolved `claude` binary, read-only |
+| `$HOME/.ssh` + `$SSH_AUTH_SOCK` | the host's keys/known_hosts (read-only) + agent socket, so the session can `git push` (added 2026-11-26 after the first real session's push failed) |
+| `/etc/passwd` entry for the host uid | home set to the host's home at start (`user_home_cmd`): ssh reads `~/.ssh` from passwd, not `$HOME` — the image's uid 1000 is `node` → `/home/node` |
 
 Claude Code files sessions under `~/.claude/projects/<cwd, non-alphanumerics →
 ->/`, so a container session and a hand-started host session on the same site

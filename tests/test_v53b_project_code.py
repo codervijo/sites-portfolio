@@ -267,8 +267,13 @@ def test_context_pack_tolerates_nothing(env, tmp_path):
 
 # ---------- run_code ----------
 
+def _session_idx(fake) -> int:
+    """Index of the interactive `docker exec -it … claude` call."""
+    return next(i for i, c in enumerate(fake.calls) if c[1:3] == ["exec", "-it"])
+
+
 def _removed_after_exec(fake) -> bool:
-    i = fake.subs().index("exec")
+    i = _session_idx(fake)
     return any(c[1:3] == ["rm", "-f"] for c in fake.calls[i + 1:])
 
 
@@ -287,9 +292,9 @@ def test_run_code_happy_path(env, monkeypatch):
     rc, marks = _run_code(env, fake, monkeypatch)
     assert rc == 0
     subs = fake.subs()
-    assert subs.index("run") < subs.index("exec") < len(subs) - 1
+    assert subs.index("run") < _session_idx(fake) < len(subs) - 1
     assert _removed_after_exec(fake)
-    exec_kw = fake.kw[subs.index("exec")]
+    exec_kw = fake.kw[_session_idx(fake)]
     assert exec_kw.get("capture_output") is False        # terminal handed through
 
 
@@ -400,3 +405,103 @@ def test_did_you_mean_lists_all_matching_sites(root):
 def test_did_you_mean_nothing_close(root):
     with pytest.raises(pc.CodeRefused, match="Use the full domain"):
         pc.resolve_domain("zzzzzz", root)
+
+
+# ---------- ssh for git push ----------
+
+def test_run_args_mounts_ssh_and_agent(tmp_path):
+    home = tmp_path / "h"
+    (home / ".ssh").mkdir(parents=True)
+    sock = tmp_path / "agent.sock"
+    sock.write_text("")
+    a = pc.run_args("example.com", tmp_path, home=home, claude_home=home, claude_json=home,
+                    claude_bin=tmp_path, gitconfig=None, ssh_dir=home / ".ssh",
+                    ssh_auth_sock=str(sock))
+    assert f"{home}/.ssh:{home}/.ssh:ro" in a
+    assert f"{sock}:{sock}" in a and f"SSH_AUTH_SOCK={sock}" in a
+
+
+def test_run_args_ssh_optional(tmp_path):
+    a = pc.run_args("example.com", tmp_path, home=tmp_path, claude_home=tmp_path,
+                    claude_json=tmp_path, claude_bin=tmp_path, gitconfig=None,
+                    ssh_dir=tmp_path / "none", ssh_auth_sock="/nope")
+    assert not any(".ssh" in x or "SSH_AUTH_SOCK" in x for x in a)
+
+
+def test_user_home_cmd():
+    c = pc.user_home_cmd(1000, 1000, Path("/home/v"))
+    assert "usermod -d /home/v" in c and "useradd -u 1000 -g 1000 -d /home/v" in c
+
+
+def test_run_code_maps_user_home(env, monkeypatch):
+    fake = FakeRun()
+    _run_code(env, fake, monkeypatch)
+    setup = [c for c in fake.calls if c[1:2] == ["exec"] and "sh" in c]
+    assert setup and "usermod" in setup[0][-1]
+
+
+# ---------- resume: interactive transcripts only + fallback ----------
+
+def _transcript(site, home, name, entrypoint):
+    d = pc.transcript_dir(site, home / ".claude")
+    d.mkdir(parents=True, exist_ok=True)
+    rec = {"type": "user", "message": {"content": "x"}}
+    if entrypoint:
+        rec["entrypoint"] = entrypoint
+    (d / name).write_text(json.dumps({"type": "session-owner"}) + "\n" + json.dumps(rec) + "\n")
+
+
+def test_sdk_only_transcript_is_not_resumable(env):
+    _, site, home = env
+    _transcript(site, home, "a.jsonl", "sdk-cli")          # lamill's own `claude -p`
+    assert not pc.has_prior_session(site, home / ".claude")
+    _transcript(site, home, "b.jsonl", "cli")
+    assert pc.has_prior_session(site, home / ".claude")
+
+
+def test_transcript_without_entrypoint_counts(env):
+    _, site, home = env
+    _transcript(site, home, "a.jsonl", None)
+    assert pc.has_prior_session(site, home / ".claude")
+
+
+class SeqRun(FakeRun):
+    """Interactive `exec -it` calls return codes from a list, in order."""
+
+    def __init__(self, codes, **kw):
+        super().__init__(**kw)
+        self.codes = list(codes)
+
+    def __call__(self, args, **kw):
+        if list(args[1:3]) == ["exec", "-it"]:
+            self.calls.append(list(args))
+            self.kw.append(kw)
+            return _cp(self.codes.pop(0))
+        return super().__call__(args, **kw)
+
+
+def _resume_run(env, monkeypatch, codes, elapsed):
+    sites, site, home = env
+    _transcript(site.resolve(), home, "a.jsonl", "cli")
+    fake = SeqRun(codes)
+    ticks = iter([0.0, elapsed])
+    monkeypatch.setattr(pc, "build_context_pack", lambda d, s: "CTX")
+    monkeypatch.setattr(pc, "log_session", lambda *a, **k: True)
+    marks: list = []
+    rc = pc.run_code("example.com", emit=lambda m, t: marks.append((m, t)), run=fake,
+                     sites_root=sites, home=home, isatty=True, which=_which(home),
+                     clock=lambda: next(ticks))
+    sessions = [c for c in fake.calls if c[1:3] == ["exec", "-it"]]
+    return rc, marks, sessions
+
+
+def test_resume_that_fails_fast_starts_fresh(env, monkeypatch):
+    rc, marks, sessions = _resume_run(env, monkeypatch, [1, 0], elapsed=1.0)
+    assert rc == 0 and len(sessions) == 2
+    assert "--continue" in sessions[0] and "--continue" not in sessions[1]
+    assert any(m == "↷" and "fresh" in t for m, t in marks)
+
+
+def test_resume_that_fails_late_is_not_retried(env, monkeypatch):
+    rc, _, sessions = _resume_run(env, monkeypatch, [1], elapsed=600.0)
+    assert rc == 1 and len(sessions) == 1
