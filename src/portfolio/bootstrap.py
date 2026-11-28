@@ -699,7 +699,172 @@ build/
 
 # Caches
 .eslintcache
+
+# Session-bridging notes (never committed)
+docs/handoff.md
 """
+
+
+# ---------- v55.B: the rest of the /project-init doc set ----------
+#
+# `~/.claude/commands/project-init.md` is the operator's standard structure.
+# Bootstrap already wrote AI_AGENTS / README / .gitignore / CLAUDE / prd /
+# Prompts; these are the three it lacked. Sites deliberately get no
+# `docs/decisions/` (portfolio docs/CLAUDE.md § ADR workflow: sites don't
+# use ADRs — v55.A (b)). Filled with what bootstrap knows; the rest stays a
+# marked placeholder in the template's own style.
+
+
+def _docs_architecture_md(domain: str, stack: str) -> str:
+    if stack == "vite":
+        layout = """- `src/` — React app (`main.jsx`, `App.jsx`) + `__tests__/`
+- `public/` — static assets served as-is (`robots.txt`, `sitemap.xml`, `favicon.svg`)
+- `scripts/` — build helpers (`generate-sitemap.mjs`)
+- `docs/` — PRD, architecture (this file), growth log, prompt log, bugs, shipping history"""
+        stack_line = "Vite ≥6 + React, client-rendered"
+    else:
+        layout = """- `src/pages/` — one `.astro` file per route (static, server-rendered at build)
+- `src/__tests__/` — vitest SEO + smoke tests
+- `public/` — static assets served as-is (`robots.txt`, `favicon.svg`, `_headers`)
+- `docs/` — PRD, architecture (this file), growth log, prompt log, bugs, shipping history"""
+        stack_line = "Astro ≥5 + Vite, static output; sitemap from `@astrojs/sitemap`"
+    return f"""# Architecture — {domain}
+
+How this site is built. Mechanisms, schemas, modules, and integrations. The "HOW" companion to `docs/prd.md`'s "WHY / WHAT".
+
+## 1. Project layout
+
+{layout}
+- `lamill.toml` — lamill's per-site declaration (deploy platform, analytics, content)
+- `wrangler.jsonc` — Cloudflare config (when deployed to Cloudflare)
+
+(Update when adding or moving major directories.)
+
+## 2. Core mechanisms
+
+(The main flows this site implements — page generation, data loading, forms. Walk through each end-to-end.)
+
+## 3. Data shapes / schemas
+
+(Data files the site reads — `src/data/*`, content collections — with field meanings + invariants.)
+
+## 4. Modules
+
+(One subsection per significant component or layout. Purpose, props, where it's used.)
+
+## 5. UX surface
+
+(Routes, navigation, key page templates.)
+
+## 6. Integrations / external APIs
+
+- Deploy target: see `lamill.toml [deploy]` (`lamill new deploy {domain}`).
+- Analytics: GA4 when `lamill.toml [analytics] ga4_id` is set.
+- Search: Google Search Console, managed by lamill.
+
+(Add any other service this site calls: auth model, rate limits, failure modes.)
+
+## 7. Stack baselines
+
+- {stack_line}.
+- pnpm only — no `package-lock.json` / `yarn.lock` / `bun.lockb`.
+- Builds run in the shared Docker builder: the `Makefile` forwards to `../Makefile` (`make buildsh`, then `make build`).
+
+## 8. Active implementation plans
+
+(Phase-by-phase plan for in-progress work. Move shipped phases to `shipping-history.md`.)
+
+## 9. Risks
+
+(Known fragilities and assumptions future-you should know before changing related code.)
+
+## 10. Tracked refactors
+
+Work known to be queued at the architectural level. Each entry: **trigger**, **risk**, **cost**.
+
+(Log `// TODO`s here as you write them.)
+"""
+
+
+def _docs_shipping_history_md(domain: str) -> str:
+    return f"""# Shipping history — {domain}
+
+Archived design rationale for shipped phases. Append-only, newest at top.
+
+When a phase ships:
+1. Move its design notes from `docs/prd.md` to a new section here.
+2. The PRD's phase row stays — only the design notes migrate.
+
+Format per entry: `## vN.X — <title>` (shipped YYYY-MM-DD) with the design rationale, key decisions, tradeoffs, and links to relevant commits.
+
+---
+
+(Entries below, newest first.)
+"""
+
+
+def _docs_bugs_md(domain: str) -> str:
+    return f"""# Bugs — {domain}
+
+Tracked bugs for this site. Workflow + open + fixed.
+
+## Workflow
+
+When the operator reports a bug (brief chat report: "found a bug — page X shows Y but should show Z"), Claude writes a structured entry in `## Open bugs` with these fields:
+
+- **Date** — `YYYY-MM-DD` when reported
+- **Title** — one-line summary
+- **Repro** — exact URL, steps or commands that trigger it
+- **Expected** — what should happen
+- **Actual** — what happens instead
+- **Where** — file path / component if known
+- **Severity** — `blocker` | `major` | `minor` | `cosmetic`
+- **Notes** — root cause hypothesis, related context, fix sketch
+
+### Bug-pickup order between phases
+
+After a phase ships, before starting the next one, review `## Open bugs`:
+
+1. Blockers first.
+2. Bugs whose fix overlaps with the just-shipped or next phase.
+3. Everything else, oldest first.
+
+### Moving to fixed
+
+When a bug is fixed, move its entry to `## Fixed bugs` and append:
+
+```
+**Fixed in** — <commit SHA> (<phase or one-line description>)
+```
+
+Same commit moves the entry and fixes the bug. Don't delete fixed entries.
+
+## Open bugs
+
+(Add entries here.)
+
+## Fixed bugs
+
+(Move entries here when fixed.)
+"""
+
+
+GITIGNORE_REQUIRED = ("docs/handoff.md",)
+
+
+def _ensure_gitignore_entries(project_dir: Path) -> list[str]:
+    """Append required ignore lines (v55.B: `docs/handoff.md` — session-
+    bridging state, never committed) to `.gitignore`, which an imported
+    repo may have brought along. Returns the lines added."""
+    gi = project_dir / ".gitignore"
+    text = gi.read_text() if gi.exists() else ""
+    have = {ln.strip() for ln in text.splitlines()}
+    missing = [e for e in GITIGNORE_REQUIRED if e not in have and "/" + e not in have]
+    if missing:
+        sep = "" if not text or text.endswith("\n") else "\n"
+        gi.write_text(text + sep + "\n# Session-bridging notes (never committed)\n"
+                      + "\n".join(missing) + "\n")
+    return missing
 
 
 def _local_makefile(domain: str) -> str:
@@ -1326,6 +1491,9 @@ COMMON_FILES = [
     ("docs/CLAUDE.md", "claude"),                  # CHECK_006 + CHECK_026
     ("docs/Prompts.md", "prompts"),
     ("docs/growth.md", "growth"),
+    ("docs/architecture.md", "architecture"),      # v55.B — /project-init set
+    ("docs/shipping-history.md", "shipping_history"),
+    ("docs/bugs.md", "bugs"),
     (".github/workflows/ci.yml", "ci_workflow"),   # CHECK_024
 ]
 
@@ -1380,6 +1548,12 @@ def _render(key: str, domain: str, stack: str, topic: str, today: str,
         return _docs_prompts_md(domain, today)
     if key == "growth":
         return _docs_growth_md(domain, today, growth_hypothesis)
+    if key == "architecture":
+        return _docs_architecture_md(domain, stack)
+    if key == "shipping_history":
+        return _docs_shipping_history_md(domain)
+    if key == "bugs":
+        return _docs_bugs_md(domain)
     if key == "claude":
         # v6.A.1: write docs/CLAUDE.md to satisfy CHECK_006 + CHECK_026 day-zero.
         from . import templates as _templates
@@ -2165,6 +2339,9 @@ def _bootstrap_inner(
     result.files_written.extend(common_written)
     if common_skipped:
         result.warnings.append(f"left {len(common_skipped)} pre-existing common file(s) untouched: {', '.join(common_skipped)}")
+    # v55.B — an imported repo's own .gitignore was left untouched above;
+    # make sure it still ignores docs/handoff.md.
+    _ensure_gitignore_entries(project_dir)
 
     # CF safety fixes apply to BOTH paths — every bootstrapped project ships with
     # wrangler.jsonc + public/_headers matching the homeloom.app convention.

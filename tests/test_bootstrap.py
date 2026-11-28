@@ -571,7 +571,9 @@ def test_from_genai_preserves_existing_common_files(tmp_path):
 
     bootstrap("kwizicle.com", from_genai=True, sites_root=tmp_path)
     assert (project / "README.md").read_text() == "# Lovable's README"
-    assert (project / ".gitignore").read_text() == "custom\n"
+    # v55.B: the imported .gitignore is kept, with docs/handoff.md appended.
+    gi = (project / ".gitignore").read_text()
+    assert gi.startswith("custom\n") and gi.rstrip().endswith("docs/handoff.md")
 
 
 def test_from_genai_writes_missing_common_files(tmp_path):
