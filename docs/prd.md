@@ -2828,7 +2828,7 @@ lamill project delegate <domain>    generation; micros-aware via `microtype` (v5
 
 (These are the **v54.A** decisions-lock agenda. Build phases B–D are unblocked; E is blocked on operator input; G is deferred.)
 
-### v55 — `new bootstrap` writes the full standard doc set *(planned — 2026-11-28; operator. **Queue-jump approved 2026-11-28:** worked next, ahead of the v50.F footer fix, v52 and v54.)*
+### v55 — `new bootstrap` writes the full standard doc set *(complete 2026-11-28 — v55.A–C; queue-jumped ahead of the v50.F footer fix, v52 and v54. Design rationale in `shipping-history.md § v55`.)*
 
 Operator, 2026-11-28: "when you bootstrap new project, make sure it runs project init custom skills." Found on toppet.lol: `new bootstrap` writes `AI_AGENTS.md`, `README.md`, `.gitignore`, `docs/CLAUDE.md`, `docs/prd.md`, `docs/Prompts.md`, but not the rest of the `/project-init` set (`~/.claude/commands/project-init.md`) — no `docs/architecture.md`, `docs/shipping-history.md`, `docs/bugs.md`, and `.gitignore` lacks `docs/handoff.md`. Fix the pipeline (bootstrap), not the sites.
 
@@ -2838,7 +2838,7 @@ Operator, 2026-11-28: "when you bootstrap new project, make sure it runs project
 |---|---|---|
 | v55.A | ☑ *(locked 2026-11-28 — operator)* | **Decisions lock.** (a) Slot: new tier, worked next. (b) **No `docs/decisions/`** for sites — the "sibling sites don't use ADRs" rule in `docs/CLAUDE.md § ADR workflow` stands; bootstrap creates the other missing items only. (c) **New sites only** — no check, no fixer, no fleet backfill; existing sites stay as they are. (d) No ADR (pipeline content change, no new write surface — bootstrap is ADR-0003's existing creation surface). |
 | v55.B | ☑ *(built 2026-11-28 — `COMMON_FILES` gains the three docs (`_docs_architecture_md` stack-aware: layout + stack baselines filled, integrations point at `lamill.toml`; shipping-history + bugs from the /project-init templates); template `.gitignore` lists `docs/handoff.md`, and `_ensure_gitignore_entries` appends it to an imported repo's own `.gitignore`; 8 new tests; suite green bar the old CHECK_143 test)* | **Bootstrap writes the missing docs.** `new bootstrap` creates `docs/architecture.md`, `docs/shipping-history.md`, `docs/bugs.md` from the `/project-init` templates, filled with what bootstrap already knows (domain, stack, platform, interview answers) where the template asks for it, placeholders marked otherwise; adds `docs/handoff.md` to the generated `.gitignore`. Create-if-missing (never overwrites — `--from-genai` / `--git-url` repos may bring their own). Tests: a fresh bootstrap has the full set; existing files untouched. |
-| v55.C | ☐ | **Docs wrap.** `architecture.md` (bootstrap's file list), `AI_AGENTS.md` capabilities line for `new bootstrap`, `shipping-history.md § v55`. |
+| v55.C | ☑ *(2026-11-28)* | **Docs wrap.** `architecture.md` (bootstrap's file list), `AI_AGENTS.md` capabilities line for `new bootstrap`, `shipping-history.md § v55`. |
 
 ## 8. Open questions
 

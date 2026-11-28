@@ -1565,6 +1565,16 @@ this was paid for in real debugging (2026-06-15).
   sections per v9.A/v9.E), `README.md`, `.gitignore`, `docs/prd.md`,
   `docs/Prompts.md` (dated H2 entries), `Makefile` with `run`+`build`
   targets, `lamill.toml` declaring deploy target (v10.A).
+- **Doc set written by `new bootstrap` (v55)** — the operator's
+  `/project-init` structure (`~/.claude/commands/project-init.md`) minus
+  `docs/decisions/` (sites don't use ADRs): `AI_AGENTS.md`, `README.md`,
+  `.gitignore` (ignores `docs/handoff.md`), `docs/CLAUDE.md`, `docs/prd.md`,
+  `docs/Prompts.md`, `docs/growth.md`, `docs/architecture.md` (layout +
+  stack baselines filled per stack), `docs/shipping-history.md`,
+  `docs/bugs.md`. All via `bootstrap.COMMON_FILES`, create-if-missing on
+  imported repos; `_ensure_gitignore_entries` appends `docs/handoff.md` to an
+  imported `.gitignore`. New sites only — existing sites are not backfilled
+  (v55.A).
 
 ## 8. Module index
 
@@ -1574,7 +1584,7 @@ this was paid for in real debugging (2026-06-15).
 | `project.py` | `project check` / `project fix` runner | `run_checks`, `apply_fixes` |
 | `check.py` | Site classification (live-site / forwarder / parked / archived) | `classify_domain` |
 | `data.py` | Multi-registrar CSV adapters + `portfolio.json` IO. **v45.B/D**: `owner` on `Domain` (+ `is_client`), `normalize_owner()` (never raises; blank/missing → `OWNER_SELF`), and the `clients.csv` fourth source (`_load_clients` / `_merge_clients` / `append_client_row`) | `load_inventory`, `rebuild_portfolio_json`, `normalize_owner`, `append_client_row`, `OWNER_SELF` |
-| `bootstrap.py` | `new bootstrap <domain>` write surface | `bootstrap_domain` |
+| `bootstrap.py` | `new bootstrap <domain>` write surface. v55.B: `COMMON_FILES` covers the `/project-init` doc set (`_docs_architecture_md` / `_docs_shipping_history_md` / `_docs_bugs_md`); `_ensure_gitignore_entries` (`GITIGNORE_REQUIRED`) | `bootstrap_domain`, `_ensure_gitignore_entries` |
 | `bootstrap.py` (v29.D) | After collecting the AI_AGENTS sections, calls `content_derive.derive_content(operator_inputs, api_key=)` and seeds `lamill.toml [content]` from the result (ADR-0019). The "Fill in [content]" starter todo is gated on `_content_blanks` (the 7 content fields minus optional `law`); a fully-derived block ships todo-free. `BootstrapResult.content_seeded` carries the seeded field names for the CLI summary. | `_bootstrap_inner`, `bootstrap_starter_todos` |
 | `deploy.py` | `new deploy` (GitHub repo + CF Pages project) | `deploy_domain` |
 | `suggest.py` | `new domain <topic>` Power 1 brainstorm | `suggest_domains` |

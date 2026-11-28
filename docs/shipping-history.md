@@ -24,6 +24,18 @@ Listed reverse-chronologically (newest first).
 
 ---
 
+## v55 — `new bootstrap` writes the full standard doc set (v55.A-C) — shipped 2026-11-28
+
+Commits: `c514a72` (A + B), C in its own commit. Trigger: operator, 2026-11-28 — "when you bootstrap new project, make sure it runs project init custom skills", after toppet.lol turned out to lack half the `/project-init` set. Queue-jumped ahead of v50.F, v52 and v54. No ADR (pipeline content change inside bootstrap's existing ADR-0003 write surface).
+
+**Outcome:** new sites get `docs/architecture.md` (project layout + stack baselines filled for Astro or Vite; integrations point at `lamill.toml`), `docs/shipping-history.md`, `docs/bugs.md`, and a `.gitignore` that ignores `docs/handoff.md` — appended to an imported repo's own `.gitignore` rather than replacing it. Suite green bar the pre-existing CHECK_143 test; not yet exercised by a real `new bootstrap`.
+
+**Decisions (v55.A, operator):** (a) worked next; (b) **no `docs/decisions/`** — the "sites don't use ADRs" rule in `docs/CLAUDE.md § ADR workflow` stands; (c) **new sites only** — no check, no fixer, no fleet backfill, so existing sites (toppet.lol included) keep their current doc set.
+
+**Field finding:** the one existing test that changed (`test_from_genai_preserves_existing_common_files`) asserted an imported `.gitignore` stays byte-identical; it now asserts the imported content is kept and `docs/handoff.md` appended — the one deliberate exception to "never touch an imported common file".
+
+---
+
 ## v53 — `project code <domain>`: live Claude session per site, in a container, logged to Prompts.md (v53.A-E) — shipped 2026-11-26
 
 Commits: `2bc719f` (A), `65cc23a` (B), `f9a4f03` (C), D + E in one commit. Trigger: the operator worked on each site by starting `claude` by hand in its repo and wanted lamill to do it. Queue-jumped 2026-11-25 ahead of v50.D–H and v52. ADR-0031 (§ 2 amended in v53.B).
