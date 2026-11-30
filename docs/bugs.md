@@ -75,6 +75,16 @@ when applicable. Don't delete.
 
 ## Open bugs
 
+### BUG-106 · 2026-11-30 — `project code` sessions can't run `lamill` or see the operator's screenshots
+
+- **Repro** — `lamill project code calcengine`, then ask the session to run `lamill project seo calcengine.site` or "check my latest screenshot".
+- **Expected** — the session can run `lamill` (the operator's main tool) and read `~/Pictures/Screenshots`, as a hand-started host session can.
+- **Actual** — the container mounts only the site, `~/.claude`, `~/.ssh` and the `claude` binary: `lamill` is not on PATH, its source/config/credentials aren't there, and `~/Pictures` doesn't exist (the `latest-screenshot` skill finds nothing).
+- **Where** — `src/portfolio/project_code.py` `run_args` / `exec_args` / `build_context_pack`.
+- **Severity** — `major` (operator, 2026-11-30: "log it as bug and do it immediately").
+- **Notes** — `lamill` on the host is a uv tool install, editable from `sites/portfolio/src`; under the same-path layout (ADR-0031 § 3) it runs unchanged once these are mounted: the portfolio repo (read-write — it writes `data/`), `~/.local/share/uv` (tool venv + Python, read-only), `~/.local/bin/lamill`, `~/.config/portfolio` and `~/lamill` (credentials/tokens, read-write — token refresh writes). `~/Pictures` read-only. This widens what a session holds to lamill's API credentials (Cloudflare, GSC, GA4) — accepted by the operator's ask; normal permission prompts still gate every command.
+- **Fixed** — 2026-11-30 (same day): `project_code.host_paths` mounts those paths at the same path; `exec_args` puts `~/.local/bin` on PATH; the context pack tells the session `lamill` and `~/Pictures/Screenshots` are there. Verified in a real container: `lamill --help` and `lamill project todos calcengine.site` ran, and the newest screenshot was listed. A credentialed call (GSC / Cloudflare) not yet exercised from inside a session.
+
 ### BUG-105 · 2026-11-16 — site age reads as "days since the newest commit": `fetch_first_commit_date` returns the latest commit, not the first
 
 - **Repro** — `_site_age_days("calcengine.site", None)` → 7 on 2026-11-16; `git -C sites/calcengine.site log --reverse --format=%ad --date=short | head -1` → `2026-04-13` (~217 days). Every fleet site reads ~6–7 days old (the v49 GA4 commits).

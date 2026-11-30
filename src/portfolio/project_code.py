@@ -362,6 +362,10 @@ def build_context_pack(domain: str, site_dir: Path, *, data_root: Path | None = 
         "You are working interactively with the operator on this site. It runs in a "
         "container whose paths match the host's. Do not commit unless the operator "
         "asks. lamill writes docs/Prompts.md after the session — do not edit it.",
+        "The `lamill` CLI is available here (`lamill --help`; e.g. "
+        f"`lamill project seo {domain}`, `lamill project check {domain}`). The "
+        "operator's screenshots are in ~/Pictures/Screenshots (newest: "
+        "`ls -t ~/Pictures/Screenshots | head -1`).",
     ]
     ai = _read(site_dir / "AI_AGENTS.md", 4000)
     if ai:
@@ -404,7 +408,8 @@ def build_context_pack(domain: str, site_dir: Path, *, data_root: Path | None = 
 
 def run_args(domain: str, site_dir: Path, *, home: Path, claude_home: Path,
              claude_json: Path, claude_bin: Path, gitconfig: Path | None,
-             ssh_dir: Path | None = None, ssh_auth_sock: str | None = None) -> list[str]:
+             ssh_dir: Path | None = None, ssh_auth_sock: str | None = None,
+             host_paths: list[tuple[Path, bool]] | None = None) -> list[str]:
     """`docker run` argv for the per-site container (same paths as the host).
     `~/.ssh` (read-only) and the SSH agent socket let the session `git push`
     the way a host session does (operator, 2026-11-26)."""
@@ -421,8 +426,28 @@ def run_args(domain: str, site_dir: Path, *, home: Path, claude_home: Path,
     if ssh_auth_sock and Path(ssh_auth_sock).exists():
         args += ["-v", f"{ssh_auth_sock}:{ssh_auth_sock}",
                  "-e", f"SSH_AUTH_SOCK={ssh_auth_sock}"]
+    for src, writable in host_paths or []:
+        if src.exists() and src != site_dir:
+            args += ["-v", f"{src}:{src}" + ("" if writable else ":ro")]
     args += ["-e", f"HOME={home}", "-w", str(site_dir), IMAGE, "sleep", "infinity"]
     return args
+
+
+def host_paths(home: Path, portfolio_root: Path | None = None) -> list[tuple[Path, bool]]:
+    """BUG-106 — host paths shared at the same path so the session can run
+    `lamill` and see screenshots, as a hand-started host session can.
+    (path, writable). `lamill` is a uv tool install, editable from the
+    portfolio repo: the repo (writes `data/`), uv's tool venv + Python, the
+    launcher, and its credential dirs (token refresh writes) are enough."""
+    root = portfolio_root or ROOT
+    return [
+        (root, True),
+        (home / ".local" / "share" / "uv", False),
+        (home / ".local" / "bin" / "lamill", False),
+        (home / ".config" / "portfolio", True),
+        (home / "lamill", True),
+        (home / "Pictures", False),
+    ]
 
 
 def user_home_cmd(uid: int, gid: int, home: Path) -> str:
@@ -438,7 +463,9 @@ def user_home_cmd(uid: int, gid: int, home: Path) -> str:
 def exec_args(domain: str, site_dir: Path, *, home: Path, uid: int, gid: int,
               resume: bool, context: str) -> list[str]:
     """`docker exec -it … claude` argv. Normal permission prompts (ADR-0031)."""
-    env = ["-e", f"HOME={home}", "-e", "DISABLE_AUTOUPDATER=1"]
+    env = ["-e", f"HOME={home}", "-e", "DISABLE_AUTOUPDATER=1",
+           "-e", f"PATH={home}/.local/bin:/usr/local/sbin:/usr/local/bin:"
+                 "/usr/sbin:/usr/bin:/sbin:/bin"]
     for k in ("TERM", "COLORTERM", "LANG", "SSH_AUTH_SOCK"):
         if os.environ.get(k):
             env += ["-e", f"{k}={os.environ[k]}"]
@@ -705,7 +732,8 @@ def run_code(domain: str, *, emit: Emit = _print_emit, run: Runner = _default_ru
     r = run(docker + run_args(domain, pf.site_dir, home=home, claude_home=claude_home,
                               claude_json=claude_json, claude_bin=pf.claude_bin,
                               gitconfig=home / ".gitconfig", ssh_dir=home / ".ssh",
-                              ssh_auth_sock=os.environ.get("SSH_AUTH_SOCK")))
+                              ssh_auth_sock=os.environ.get("SSH_AUTH_SOCK"),
+                              host_paths=host_paths(home)))
     if r.returncode != 0:
         raise CodeRefused(f"✗ Container start failed: {(r.stderr or '').strip()}")
     try:

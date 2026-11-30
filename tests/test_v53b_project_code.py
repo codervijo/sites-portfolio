@@ -505,3 +505,47 @@ def test_resume_that_fails_fast_starts_fresh(env, monkeypatch):
 def test_resume_that_fails_late_is_not_retried(env, monkeypatch):
     rc, _, sessions = _resume_run(env, monkeypatch, [1], elapsed=600.0)
     assert rc == 1 and len(sessions) == 1
+
+
+# ---------- BUG-106: lamill + screenshots in the session ----------
+
+def test_host_paths_mounted_same_path(tmp_path):
+    home = tmp_path / "h"
+    repo = tmp_path / "sites" / "portfolio"
+    for d in (repo, home / ".local/share/uv", home / ".config/portfolio", home / "lamill",
+              home / "Pictures"):
+        d.mkdir(parents=True)
+    (home / ".local/bin").mkdir(parents=True)
+    (home / ".local/bin/lamill").write_text("#!/bin/sh\n")
+    site = tmp_path / "sites" / "example.com"
+    a = pc.run_args("example.com", site, home=home, claude_home=home, claude_json=home,
+                    claude_bin=tmp_path, gitconfig=None,
+                    host_paths=pc.host_paths(home, repo))
+    assert f"{repo}:{repo}" in a                                   # rw — lamill writes data/
+    assert f"{home}/.local/share/uv:{home}/.local/share/uv:ro" in a
+    assert f"{home}/.local/bin/lamill:{home}/.local/bin/lamill:ro" in a
+    assert f"{home}/.config/portfolio:{home}/.config/portfolio" in a
+    assert f"{home}/lamill:{home}/lamill" in a
+    assert f"{home}/Pictures:{home}/Pictures:ro" in a
+
+
+def test_host_paths_skip_missing_and_site_itself(tmp_path):
+    repo = tmp_path / "portfolio"
+    repo.mkdir()
+    a = pc.run_args("portfolio", repo, home=tmp_path / "h", claude_home=tmp_path,
+                    claude_json=tmp_path, claude_bin=tmp_path, gitconfig=None,
+                    host_paths=pc.host_paths(tmp_path / "h", repo))
+    assert sum(x == f"{repo}:{repo}" for x in a) == 1             # no duplicate mount
+    assert not any("Pictures" in x or ".local" in x for x in a)
+
+
+def test_exec_args_puts_local_bin_on_path(tmp_path):
+    a = pc.exec_args("example.com", tmp_path, home=Path("/home/v"), uid=1, gid=1,
+                     resume=False, context="C")
+    assert any(x.startswith("PATH=/home/v/.local/bin:") for x in a)
+
+
+def test_context_pack_mentions_lamill_and_screenshots(env, tmp_path):
+    pack = pc.build_context_pack("example.com", env[1], data_root=tmp_path,
+                                 learnings=tmp_path / "none")
+    assert "lamill project seo example.com" in pack and "~/Pictures/Screenshots" in pack
