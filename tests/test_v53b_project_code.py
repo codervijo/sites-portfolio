@@ -34,8 +34,10 @@ class FakeRun:
             return _cp(0 if self.docker_ok else 1)
         if sub == "ps":
             return _cp(0, "\n".join(self.running))
-        if sub == "image":
-            return _cp(0 if self.image else 1)
+        if sub == "image":   # True = current, False = missing, a str = that label
+            if self.image is False:
+                return _cp(1)
+            return _cp(0, pc.DOCKERFILE_SHA if self.image is True else self.image)
         if sub == "run":
             return _cp(self.run_rc, "", "boom" if self.run_rc else "")
         if sub == "exec":
@@ -304,6 +306,30 @@ def test_run_code_builds_missing_image(env, monkeypatch):
     _, marks = _run_code(env, fake, monkeypatch)
     assert "build" in fake.subs()
     assert fake.kw[fake.subs().index("build")]["input"] == pc.DOCKERFILE
+
+
+def test_bug107_image_ships_uv():
+    assert f"ghcr.io/astral-sh/uv:{pc.UV_VERSION} /uv /uvx /usr/local/bin/" in pc.DOCKERFILE
+
+
+def test_bug107_build_labels_image_with_dockerfile_hash(env, monkeypatch):
+    fake = FakeRun(image=False)
+    _run_code(env, fake, monkeypatch)
+    build = fake.calls[fake.subs().index("build")]
+    assert f"{pc.DOCKERFILE_LABEL}={pc.DOCKERFILE_SHA}" in build
+
+
+def test_bug107_stale_image_is_rebuilt(env, monkeypatch):
+    fake = FakeRun(image="0123456789ab")          # built from an older Dockerfile
+    _, marks = _run_code(env, fake, monkeypatch)
+    assert "build" in fake.subs()
+    assert any("out of date" in t for _, t in marks)
+
+
+def test_bug107_current_image_is_not_rebuilt(env, monkeypatch):
+    fake = FakeRun()
+    _run_code(env, fake, monkeypatch)
+    assert "build" not in fake.subs()
 
 
 def test_run_code_removes_container_when_session_fails(env, monkeypatch):

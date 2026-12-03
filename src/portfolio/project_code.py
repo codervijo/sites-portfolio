@@ -26,6 +26,7 @@ Never commits.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -48,10 +49,20 @@ IMAGE = "lamill-code"
 # hand-started host session sharing the folder, nothing to rebuild on update.
 # (npm's @anthropic-ai/claude-code lagged the native build — 2.1.197 vs
 # 2.1.332 on 2026-11-26 — and lacked --system-prompt-snapshot.)
-DOCKERFILE = """\
+# BUG-107: uv is baked in (pinned) so a session can `uv run` the site's own
+# scripts and tests. The host's `~/.local/share/uv` is mounted read-only
+# (BUG-106), so uv finds the host's managed Pythons there; its cache lives in
+# the tmpfs home.
+UV_VERSION = "0.13.9"
+DOCKERFILE = f"""\
 FROM node:20-bookworm
 ENV DISABLE_AUTOUPDATER=1
+COPY --from=ghcr.io/astral-sh/uv:{UV_VERSION} /uv /uvx /usr/local/bin/
 """
+# An image built from an older DOCKERFILE is rebuilt (BUG-107): the hash rides
+# on the image as a label, so editing DOCKERFILE reaches every machine.
+DOCKERFILE_LABEL = "lamill-code.dockerfile"
+DOCKERFILE_SHA = hashlib.sha256(DOCKERFILE.encode()).hexdigest()[:12]
 CLAUDE_IN_CONTAINER = "/opt/lamill-code/claude"
 CONTEXT_CAP = 20_000
 RESUME_FAIL_WINDOW_S = 10.0
@@ -234,14 +245,20 @@ def preflight(domain: str, *, sites_root: Path | None = None,
 # ---------- image ----------
 
 
-def image_present(*, docker: list[str] | None = None, run: Runner = _default_runner) -> bool:
-    return run((docker or ["docker"]) + ["image", "inspect", IMAGE]).returncode == 0
+def image_state(*, docker: list[str] | None = None, run: Runner = _default_runner) -> str:
+    """`missing`, `stale` (built from another DOCKERFILE) or `current`."""
+    fmt = '{{ index .Config.Labels "%s" }}' % DOCKERFILE_LABEL
+    r = run((docker or ["docker"]) + ["image", "inspect", "--format", fmt, IMAGE])
+    if r.returncode != 0:
+        return "missing"
+    return "current" if (r.stdout or "").strip() == DOCKERFILE_SHA else "stale"
 
 
 def build_image(*, docker: list[str] | None = None, run: Runner = _default_runner) -> None:
     """Build `lamill-code` from the inline Dockerfile. Output streams to the
     terminal (first build takes a minute or two)."""
-    r = run((docker or ["docker"]) + ["build", "-t", IMAGE, "-"], input=DOCKERFILE,
+    r = run((docker or ["docker"]) + ["build", "--label", f"{DOCKERFILE_LABEL}={DOCKERFILE_SHA}",
+                                      "-t", IMAGE, "-"], input=DOCKERFILE,
             capture_output=False, text=True)
     if r.returncode != 0:
         raise CodeRefused(f"✗ Building the {IMAGE} image failed (docker exit {r.returncode}).\n"
@@ -719,10 +736,12 @@ def run_code(domain: str, *, emit: Emit = _print_emit, run: Runner = _default_ru
     if pf.dirty:
         emit("↷", f"working tree has {len(pf.dirty)} uncommitted change(s) — "
                   "they'll mix with this session's edits in the diff")
-    if image_present(docker=docker, run=run):
+    state = image_state(docker=docker, run=run)
+    if state == "current":
         emit("✓", f"image {IMAGE}")
     else:
-        emit("↷", f"image {IMAGE} not found — building it (first run only)")
+        emit("↷", f"image {IMAGE} not found — building it (first run only)" if state == "missing"
+             else f"image {IMAGE} is out of date (its Dockerfile changed) — rebuilding")
         build_image(docker=docker, run=run)
         emit("✓", f"image {IMAGE} built")
     context = build_context_pack(domain, pf.site_dir)

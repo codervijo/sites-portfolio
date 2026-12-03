@@ -75,6 +75,16 @@ when applicable. Don't delete.
 
 ## Open bugs
 
+### BUG-107 · 2026-12-03 — `project code` sessions have no `uv`, so a site's own scripts and tests can't run
+
+- **Repro** — `lamill project code lamill.pics`, then ask the session to run `uv run scripts/gen_batch.py …` (or any `uv run`): `uv: command not found`.
+- **Expected** — the session runs a site's Python tooling the way a host session does; the fleet rule is `uv run` for all Python.
+- **Actual** — the `lamill-code` image is bare `node:20-bookworm`. BUG-106 mounted the host's `~/.local/share/uv` (read-only) and the `lamill` launcher, so `lamill` works, but the `uv` binary itself isn't in the image or mounted. Also: `image_present` only checked that the image exists, so any later `DOCKERFILE` edit never reached a machine that already had the image.
+- **Where** — `src/portfolio/project_code.py` `DOCKERFILE`, `image_present` → `image_state`, `build_image`, `run_code`.
+- **Severity** — `major` (operator, 2026-12-03: "make sure uv is installed in this container for future, dont fix it temporarily").
+- **Notes** — found in a lamill.pics session (v1.I seasonal batch blocked: no `uv` for `gen_batch.py` / `compose_picture.py`). Still missing in the image, not in scope of this fix: `pnpm` (corepack is there: `corepack pnpm …`), docker (so `make test` via `sites1` still runs on the host), the `treg` CLI + its login (the treg MCP works).
+- **Fixed** — 2026-12-03: `DOCKERFILE` copies `/uv` + `/uvx` from `ghcr.io/astral-sh/uv:0.13.9` (released 2026-11-17) into `/usr/local/bin`; uv finds the host's managed Pythons in the read-only `~/.local/share/uv`, cache in the tmpfs home. The build labels the image `lamill-code.dockerfile=<sha256[:12] of DOCKERFILE>`; `run_code` rebuilds when the label is missing or differs (`↷ image lamill-code is out of date … rebuilding`). Tests: `test_bug107_*`. Not yet run — written inside a `project code` container with no `uv`; run `uv run pytest tests/test_v53b_project_code.py` on the host. Not yet verified in a real rebuilt container.
+
 ### BUG-106 · 2026-11-30 — `project code` sessions can't run `lamill` or see the operator's screenshots
 
 - **Repro** — `lamill project code calcengine`, then ask the session to run `lamill project seo calcengine.site` or "check my latest screenshot".
