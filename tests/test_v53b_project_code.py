@@ -565,6 +565,28 @@ def test_host_paths_skip_missing_and_site_itself(tmp_path):
     assert not any("Pictures" in x or ".local" in x for x in a)
 
 
+def test_bug109_imagemill_mounted_rw_when_present(tmp_path):
+    repo = tmp_path / "sites" / "portfolio"
+    im = tmp_path / "droyfun" / "imagemill"
+    for d in (repo, im):
+        d.mkdir(parents=True)
+    site = tmp_path / "sites" / "example.com"
+    a = pc.run_args("example.com", site, home=tmp_path / "h", claude_home=tmp_path,
+                    claude_json=tmp_path, claude_bin=tmp_path, gitconfig=None,
+                    host_paths=pc.host_paths(tmp_path / "h", repo))
+    assert f"{im}:{im}" in a                                        # rw, same path
+
+
+def test_bug109_imagemill_skipped_when_absent(tmp_path):
+    repo = tmp_path / "sites" / "portfolio"
+    repo.mkdir(parents=True)
+    a = pc.run_args("example.com", tmp_path / "sites" / "x", home=tmp_path / "h",
+                    claude_home=tmp_path, claude_json=tmp_path, claude_bin=tmp_path,
+                    gitconfig=None, host_paths=pc.host_paths(tmp_path / "h", repo))
+    im = tmp_path / "droyfun" / "imagemill"
+    assert not any(x.startswith(f"{im}:") for x in a)
+
+
 def test_exec_args_puts_local_bin_on_path(tmp_path):
     a = pc.exec_args("example.com", tmp_path, home=Path("/home/v"), uid=1, gid=1,
                      resume=False, context="C")

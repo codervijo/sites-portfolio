@@ -75,6 +75,15 @@ when applicable. Don't delete.
 
 ## Open bugs
 
+### BUG-109 · 2026-12-11 — `project code` sessions can't reach imagemill, so sites can't generate images
+
+- **Repro** — `lamill project code lamill.store`, then ask the session to build a coloring batch (`bin/imagemill plan|run|export … -p lamill.store`): `~/work/projects/droyfun` does not exist in the container.
+- **Expected** — the session runs imagemill as a host session does (lamill.store v3.B–v3.D generated 160 images that way).
+- **Actual** — `host_paths` mounts only the portfolio repo, uv, the `lamill` launcher, credentials and `~/Pictures`; imagemill was never on the list. lamill.store v4.E (48 designs) stalled at "config written, no pictures" on 2026-12-11.
+- **Where** — `src/portfolio/project_code.py` `host_paths`.
+- **Severity** — `major` (operator, 2026-12-11: "add imagemill, i thought we added that to our container").
+- **Fixed** — 2026-12-11: `host_paths` mounts `<projects>/droyfun/imagemill` read-write at the same path (`<projects>` = two levels above the portfolio repo), skipped when absent. Tests: `test_bug109_*`. Not yet verified in a real container: needs a new `project code` session (the mount list is fixed when the container starts). Unchecked: where imagemill reads its image-API key — if it lives outside the repo (e.g. a dotfile in `~`), that path needs mounting too. Still missing from the image (BUG-107 notes): docker, so the `sites1` container can't be reached; `node scripts/*.ts` needs node ≥ 22.6 or a TS runner.
+
 ### BUG-107 · 2026-12-03 — `project code` sessions have no `uv`, so a site's own scripts and tests can't run
 
 - **Repro** — `lamill project code lamill.pics`, then ask the session to run `uv run scripts/gen_batch.py …` (or any `uv run`): `uv: command not found`.

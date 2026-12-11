@@ -459,6 +459,10 @@ def host_paths(home: Path, portfolio_root: Path | None = None) -> list[tuple[Pat
     root = portfolio_root or ROOT
     return [
         (root, True),
+        # BUG-109: imagemill (sibling of sites/ under ~/work/projects) — sites
+        # generate and export their coloring/SEO images with it; rw for its
+        # outputs and run log. Skipped when absent.
+        (root.parents[1] / "droyfun" / "imagemill", True),
         (home / ".local" / "share" / "uv", False),
         (home / ".local" / "bin" / "lamill", False),
         (home / ".config" / "portfolio", True),
